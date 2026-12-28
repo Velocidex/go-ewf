@@ -79,6 +79,7 @@ func (self *EWFFile) readChunk(chunk_id int) []byte {
 		if err != nil {
 			return page_buf
 		}
+		defer r.Close()
 
 		// Sometimes it seems this returns a short read so we need to
 		// resume it until we have an EOF or a full chunk.
@@ -100,6 +101,10 @@ func (self *EWFFile) readChunk(chunk_id int) []byte {
 func (self *EWFFile) ReadAt(buf []byte, offset int64) (int, error) {
 	self.mu.Lock()
 	defer self.mu.Unlock()
+
+	if self.ChunkSize <= 0 || offset < 0 {
+		return 0, nil
+	}
 
 	// Write on the output buffer
 	buf_idx := 0
@@ -128,6 +133,12 @@ func (self *EWFFile) ReadAt(buf []byte, offset int64) (int, error) {
 
 		// Copy the relevant data from the page.
 		page_offset := int(offset % self.ChunkSize)
+		if page_offset >= len(page_buf) {
+			return buf_idx, nil
+		}
+		if page_offset+to_read > len(page_buf) {
+			to_read = len(page_buf) - page_offset
+		}
 		copy(buf[buf_idx:buf_idx+to_read],
 			page_buf[page_offset:page_offset+to_read])
 
@@ -165,6 +176,7 @@ func parseHeader(ewf *EWFFile, descriptor *EWF_section_descriptor_v1) error {
 	if err != nil {
 		return nil
 	}
+	defer r.Close()
 
 	buff := &bytes.Buffer{}
 	_, err = io.CopyN(buff, r, 1*1024*1024)
@@ -276,16 +288,14 @@ func parseTable(ewf *EWFFile, descriptor *EWF_section_descriptor_v1) error {
 		current_offset := e.ChunkOffset() + base_offset
 		// Update the size of the last chunk based on the current
 		// offset.
-		if i > 1 {
-			previous_chunk := &ewf.Tables[len(ewf.Tables)-1]
+		if i > 0 && len(ewf.Tables) > 0 {
 			previous_chunk_size := int64(current_offset - previous_chunk_offset)
-			previous_chunk.size = previous_chunk_size
-
 			// This can not happen!
 			if previous_chunk_size < 0 {
 				return fmt.Errorf("Negative chunk size for chunk %v",
 					len(ewf.Tables))
 			}
+			ewf.Tables[len(ewf.Tables)-1].size = previous_chunk_size
 		}
 
 		ewf.Tables = append(ewf.Tables, chunk{
