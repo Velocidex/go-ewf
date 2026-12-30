@@ -1,5 +1,11 @@
 all:
 	go build -o ewfreader ./cmd/*.go
 
+windows:
+	GOOS=windows GOARCH=amd64 go build -o ewfreader.exe ./cmd/*.go
+
 generate:
-	cd parser/ && binparsegen conversion.spec.yaml > ewf_gen.go
+	cd parser/ && binparsegen conversion.spec.yaml | gofmt > ewf_gen.go
+
+test: .
+	go test -v ./...
