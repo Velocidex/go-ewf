@@ -66,6 +66,10 @@ func (self *EWFFile) readChunk(chunk_id int) []byte {
 			return page_buf[:chunk_size]
 		}
 
+		if chunk.size <= 0 {
+			return page_buf
+		}
+
 		// Chunk is compressed
 		compressed_chunk := make([]byte, chunk.size)
 		n, err := chunk.reader.ReadAt(compressed_chunk, int64(chunk.offset))
@@ -81,12 +85,19 @@ func (self *EWFFile) readChunk(chunk_id int) []byte {
 		}
 		defer r.Close()
 
-		// Sometimes it seems this returns a short read so we need to
-		// resume it until we have an EOF or a full chunk.
-		for offset := 0; n > 0 && err == nil; offset += n {
-			n, err = r.Read(page_buf[offset:])
-			DebugPrint("Decompressing error %v could only read %v bytes from %v buffer\n",
-				err, n, len(page_buf))
+		// Reset read state from the backing ReadAt (which may return io.EOF on the final chunk).
+		// Sometimes zlib returns a short read so resume until EOF or a full chunk.
+		for offset := 0; offset < len(page_buf); {
+			nr, rerr := r.Read(page_buf[offset:])
+			offset += nr
+			if rerr != nil {
+				DebugPrint("Decompressing error %v could only read %v bytes from %v buffer\n",
+					rerr, offset, len(page_buf))
+				break
+			}
+			if nr == 0 {
+				break
+			}
 		}
 
 		self.lru.Add(chunk_id, page_buf)
